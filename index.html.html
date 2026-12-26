@@ -1,0 +1,58 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ゆるり文通</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;700&display=swap">
+<style>body{margin:0;background:#f1f5f2;color:#2e3440;font-family:'Zen Maru Gothic',sans-serif;line-height:1.8}main{max-width:420px;margin:auto;padding:24px 20px}
+input,textarea,button{box-sizing:border-box;width:100%;font:inherit;font-size:16px;margin:6px 0;padding:10px 14px;border-radius:12px;border:1px solid #8a8f98}
+textarea{min-height:200px}button{background:#2f5d62;color:#fff;border:0;border-radius:24px;min-height:48px}
+.paper{border-radius:8px;padding:20px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}</style></head>
+<body><main id="app">読み込み中…</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ↓ 自分のSupabaseの値に書き換える（secretキーは絶対に入れない）
+const URL_='https://omebtlxlfmmidhtyrnad.supabase.co', KEY='sb_publishable_9s4QzhQi-4-RKJ9cq0YFhQ_vI18pzdn';
+const db=supabase.createClient(URL_,KEY), app=document.getElementById('app');
+const T=[['桜の道','#fdeef1'],['雨の喫茶店','#e3eef7'],['夜の星空','#ebe5f6']];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const paper=(l,t)=>`<div class="paper" style="background:${T[l.theme][1]}">${esc(t)}</div>`;
+const fail=e=>{if(e)alert('うまくいきませんでした：'+e.message);return !!e};
+const out=()=>db.auth.signOut().then(start);
+
+async function start(){
+  const {data:{session}}=await db.auth.getSession();
+  if(!session)return login();
+  const {data:me,error}=await db.from('profiles').select().eq('id',session.user.id).maybeSingle();
+  if(fail(error))return;
+  if(!me)return join();
+  me.admin?admin():home(me);
+}
+function login(){
+  app.innerHTML=`<h1>ゆるり文通</h1><input id="m" type="email" placeholder="メールアドレス"><input id="p" type="password" placeholder="パスワード（8文字以上）"><button id="in">ログイン</button><button id="up">はじめて登録</button>`;
+  const go=async f=>{const {error}=await db.auth[f]({email:$('m').value,password:$('p').value});if(!fail(error))start()};
+  $('in').onclick=()=>go('signInWithPassword');$('up').onclick=()=>go('signUp');
+}
+function join(){
+  app.innerHTML=`<h1>お約束</h1><p>18歳以上の方が使えます。返事は2〜3日で届きます。手紙は1日1通です。</p><p>手紙は管理人が読み、保存します。本名や住所、連絡先は書かないでください。</p><p>緊急の相談には対応できません。つらい時は、よりそいホットライン（0120-279-338、24時間）などに相談してください。</p><input id="c" placeholder="招待コード"><input id="n" maxlength="20" placeholder="ニックネーム"><button id="ok">同意してはじめる</button><button id="o">ログアウト</button>`;
+  $('ok').onclick=async()=>{const {error}=await db.rpc('join_app',{c:$('c').value.trim(),n:$('n').value.trim()});if(!fail(error))start()};
+  $('o').onclick=out;
+}
+async function home(me){
+  const {data,error}=await db.from('letters').select().order('id',{ascending:false});
+  if(fail(error))return;
+  app.innerHTML=`<h1>${esc(me.name)}さんの手紙箱</h1><select id="t" style="width:100%;min-height:48px;font:inherit">${T.map((t,i)=>`<option value="${i}">${t[0]}の便箋</option>`).join('')}</select><textarea id="b" maxlength="2000" placeholder="今日あったことを書いてみてください"></textarea><button id="s">封をして投函する</button>${data.map(l=>`<p>${l.day}</p>${paper(l,l.body)}${l.reply?'<p>管理人からの返事</p>'+paper(l,l.reply):'<p>返事を待っています</p>'}`).join('')}<button id="o">ログアウト</button>`;
+  $('s').onclick=async()=>{const {error}=await db.from('letters').insert({theme:+$('t').value,body:$('b').value.trim()});
+    if(error&&error.code==='23505')return alert('今日の手紙は投函済みです。また明日書けます。');
+    if(!fail(error))home(me)};
+  $('o').onclick=out;
+}
+async function admin(){
+  const [a,b]=await Promise.all([db.from('profiles').select(),db.from('letters').select().order('id')]);
+  if(fail(a.error||b.error))return;
+  app.innerHTML='<h1>管理人の画面</h1>'+a.data.map(u=>{const ls=b.data.filter(l=>l.user_id===u.id);if(!ls.length)return '';
+    const n=ls.filter(l=>!l.reply).length;
+    return `<details ${n?'open':''}><summary>${esc(u.name)}さん（未返信${n}通）</summary>${ls.map(l=>`<p>${l.day}</p>${paper(l,l.body)}${l.reply?'<p>返事</p>'+paper(l,l.reply):`<textarea id="r${l.id}" maxlength="4000" placeholder="返事を書く"></textarea><button data-id="${l.id}">返事を届ける</button>`}`).join('')}</details>`}).join('')+'<button id="o">ログアウト</button>';
+  app.querySelectorAll('[data-id]').forEach(x=>x.onclick=async()=>{const v=$('r'+x.dataset.id).value.trim();if(!v)return;
+    const {error}=await db.from('letters').update({reply:v}).eq('id',x.dataset.id);if(!fail(error))admin()});
+  $('o').onclick=out;
+}
+start();
+</script></body></html>
